@@ -92,7 +92,9 @@ def test_process_background():
     b = numpy.full(i.shape, 5.0)
     s = process_image(i + b, _meta(curve_fit_method="rms_raw"), b).stats
     pkunit.pkok(s.x_sig > 15, "no subtraction x_sig={}", s.x_sig)
-    f = process_image(i + b, _meta(curve_fit_method="rms_raw", background_mode="subtract"), b)
+    f = process_image(
+        i + b, _meta(curve_fit_method="rms_raw", background_mode="subtract"), b
+    )
     pkunit.pkeq(True, f.background_used)
     pkunit.pkeq(6.0, round(f.stats.x_sig, 2))
     f = process_image(i, _meta(background_mode="show"), b)
