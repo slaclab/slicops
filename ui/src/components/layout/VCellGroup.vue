@@ -2,7 +2,7 @@
    A collection of cells displayed horizontally in a row.
  -->
 <template>
-    <div :style="'column-count:' + cells.length">
+    <div class="d-flex flex-wrap align-items-end column-gap-3">
         <div v-for="cell of cells">
             <!-- TODO(robnagler) need error if not layout cell -->
             <VCell

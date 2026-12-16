@@ -65,8 +65,13 @@ class UILayout:
         # TODO(robnagler) validate
         return value
 
+    def _op_label(self, value):
+        return value
+
     def _op_row(self, value):
         def _row(layout, values):
+            if layout == "section":
+                return self._op_section(values)
             if layout == "cell_group":
                 op = "cell"
             elif layout == "cols":
@@ -79,11 +84,27 @@ class UILayout:
             # Different here, because don't have the container layout
             return self._recurse("cell", value)
         if not isinstance(value, dict):
-            return self._error("must be a field name, cols, or cell_group")
+            return self._error("must be a field name, cols, cell_group, or section")
         k = tuple(value.keys())
         if len(k) == 1 and (rv := _row(k[0], value[k[0]])):
             return rv
-        return _self._error("must be cols or cell_group")
+        return self._error("must be cols, cell_group, or section")
+
+    def _op_section(self, value):
+        if not isinstance(value, dict):
+            return self._error("section must be a dict with label and rows")
+        value = PKDict(value)
+        if l := value.pkdel("label"):
+            l = self._recurse("label", l)
+        else:
+            self._error("section has no label")
+        if r := value.pkdel("rows"):
+            r = self._recurse("row", r, True)
+        else:
+            self._error("section has no rows")
+        if value:
+            self._error("section expecting only label and rows")
+        return PKDict(label=l, layout="section", rows=r)
 
     def _recurse(self, op, value, is_list=False):
         self._path.append(PKDict(op=op, value=value, index=None))

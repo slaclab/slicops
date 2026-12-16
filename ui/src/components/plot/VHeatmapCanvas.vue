@@ -26,10 +26,12 @@
      const d = props.plot();
      cacheCanvas.width = d.raw_pixels[0].length;
      cacheCanvas.height = d.raw_pixels.length;
-     colorScale.domain([
+     // color_range is a fixed range (e.g. from bit depth), otherwise autoscale
+     colorScale.domain(d.color_range || [
          d3.min(d.raw_pixels, (row) => d3.min(row)),
          d3.max(d.raw_pixels, (row) => d3.max(row)),
      ]);
+     colorScale.clamp(true);
      const imageData = context.getImageData(0, 0, cacheCanvas.width, cacheCanvas.height);
      const xSize = d.raw_pixels[0].length;
      const ySize = d.raw_pixels.length;

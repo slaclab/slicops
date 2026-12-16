@@ -17,6 +17,9 @@ import sqlalchemy
 
 _BASE_PATH = "device_db.sqlite3"
 
+# ADSimDetector SimMode "Offset&Noise", i.e. camera noise without a beam
+_DEV_BEAM_OFF_VALUE = 3
+
 _meta = None
 
 _PY_TYPES = PKDict(
@@ -36,6 +39,7 @@ _ACCESSOR_META_DEFAULT = PKDict(
 
 _ACCESSOR_META = PKDict(
     acquire=PKDict(py_type="bool", writable=True),
+    beam_control=PKDict(py_type="int", writable=True),
     enabled=PKDict(py_type="int", writable=False),
     image=PKDict(py_type="numpy.ndarray", writable=False),
     n_bits=PKDict(py_type="int", writable=False),
@@ -66,6 +70,10 @@ def device(name):
                     r.accessor_name: _py_type(PKDict(r))
                     for r in s.select("device_accessor", PKDict(device_name=name))
                 }
+            ),
+            meta_float=PKDict(
+                (r.device_meta_name, r.device_meta_value)
+                for r in s.select("device_meta_float", PKDict(device_name=name))
             ),
         )
 
@@ -249,7 +257,11 @@ def _session():
 
 
 def _update_dev(parser):
-    """Add in DEV_CAMERA which is 13SIM1:cam1"""
+    """Add in DEV_CAMERA which is 13SIM1:cam1
+
+    beam_control is SimMode: 1 (Peaks) is beam on and
+    `_DEV_BEAM_OFF_VALUE` (Offset&Noise) is beam off.
+    """
 
     def _dev_camera_accessors(name, extra_accessors):
         for x in (
@@ -258,6 +270,7 @@ def _update_dev(parser):
             ("n_bits", "13SIM1:cam1:N_OF_BITS", "int", 0),
             ("n_col", "13SIM1:cam1:SizeX", "int", 0),
             ("n_row", "13SIM1:cam1:SizeY", "int", 0),
+            ("beam_control", "13SIM1:cam1:SimMode", "int", 1),
         ) + extra_accessors:
             yield PKDict(
                 zip(
@@ -282,6 +295,11 @@ def _update_dev(parser):
             ),
             device_accessor=tuple(_dev_camera_accessors(name, extra_accessors)),
             device_meta_float=[
+                PKDict(
+                    device_name=name,
+                    device_meta_name="beam_off_value",
+                    device_meta_value=str(_DEV_BEAM_OFF_VALUE),
+                ),
                 PKDict(
                     device_name=name,
                     device_meta_name="sum_l_meters",

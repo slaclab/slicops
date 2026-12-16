@@ -25,6 +25,7 @@ class DeviceMeta(PKDict):
         device_type (str): type device, e.g. "PROF"
         device_name (str): name of device
         csi_name (str): prefix to all accessors for device
+        meta_float (PKDict): name to float, e.g. sum_l_meters, beam_off_value
     """
 
     pass

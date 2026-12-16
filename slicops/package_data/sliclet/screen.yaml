@@ -1,8 +1,42 @@
 fields:
+  background_mode:
+    prototype: Enum
+    constraints:
+      choices:
+        "Off": "off"
+        Subtract: subtract
+        Show: show
+    ui:
+      label: Use Background
+    value: "off"
+  background_status:
+    prototype: String
+    ui:
+      label: Saved Background
+      writable: false
+    value: none
   beam_path:
     prototype: Enum
     constraints:
       choices: []
+  beam_stats:
+    prototype: Dict
+    ui:
+      label: Beam Stats
+      widget: table
+      writable: false
+  bit_depth:
+    prototype: Enum
+    constraints:
+      choices:
+        Auto: 0
+        8 bit: 8
+        10 bit: 10
+        12 bit: 12
+        16 bit: 16
+    ui:
+      label: Bit Depth
+    value: 0
   camera:
     prototype: Enum
     constraints:
@@ -17,13 +51,29 @@ fields:
         - Turbo
         - Viridis
     value: Inferno
+  csi_name:
+    prototype: String
+    ui:
+      label: PV Prefix
+      writable: false
   curve_fit_method:
     prototype: Enum
     constraints:
       choices:
         Gaussian: gaussian
+        "Asymmetric Gaussian": asymmetric_gaussian
         "Super Gaussian": super_gaussian
+        "RMS raw": rms_raw
+        "RMS cut peak": rms_cut_peak
+        "RMS cut area": rms_cut_area
+    ui:
+      label: Fit Method
     value: gaussian
+  grab_background_button:
+    prototype: Button
+    ui:
+      css_kind: outline-primary
+      label: Grab Frames
   images_to_average:
     prototype: Enum
     constraints:
@@ -34,80 +84,165 @@ fields:
         - 4
         - 5
     ui:
-      label: Images to average
+      label: Frames to Average
     value: 1
+  make_background_button:
+    prototype: Button
+    ui:
+      css_kind: outline-primary
+      label: Use Current Image
   plot:
     prototype: Dict
     ui:
       widget: heatmap_with_lineouts
       writable: false
-  csi_name:
-    prototype: String
+  resolution:
+    prototype: Float
+    constraints:
+      min: 0.001
     ui:
-      label: PV
-      writable: false
-  target_status:
-    prototype: String
+      label: Resolution (µm/pixel)
+    value: 10.0
+  roi:
+    prototype: Enum
+    constraints:
+      choices:
+        Full: full
+        "Half (centered)": half
     ui:
-      label: Target Status
-      writable: false
+      label: Region of Interest
+    value: full
+  save_to_file:
+    prototype: Button
+    ui:
+      css_kind: outline-primary
+      label: Save Image
+  set_marker_button:
+    prototype: Button
+    ui:
+      css_kind: outline-primary
+      label: Mark Centroid
+  show_marker:
+    prototype: Boolean
+    ui:
+      label: Show Marker
+    value: false
   single_button:
     prototype: Button
     ui:
-      css_kind: outline-info
+      css_kind: outline-primary
       label: Single
   start_button:
     prototype: Button
     ui:
       css_kind: primary
       label: Start
+  status:
+    prototype: String
+    ui:
+      label: Last Message
+      visible: false
+      writable: false
   stop_button:
     prototype: Button
     ui:
       css_kind: danger
       label: Stop
-  save_to_file:
-    prototype: Button
+  stream_to_file:
+    prototype: Boolean
     ui:
-      css_kind: outline-info
-      label: Save to File
+      label: Save Every Image
+    value: false
   target_in_button:
     prototype: Button
     ui:
       css_kind: primary
-      label: In
+      label: Insert
   target_out_button:
     prototype: Button
     ui:
       css_kind: primary
-      label: Out
+      label: Retract
+  target_status:
+    prototype: String
+    ui:
+      label: Position
+      writable: false
+    value: unknown
+  units:
+    prototype: Enum
+    constraints:
+      choices:
+        Pixels: pixel
+        "mm (calibrated)": mm
+    ui:
+      label: Axis Units
+    value: pixel
 
 ui_layout:
   - cols:
     - css: col-lg-3
       rows:
-      - beam_path
-      - camera
-      - csi_name
-      - images_to_average
-      - cell_group:
-        - start_button
-        - stop_button
-        - single_button
-      - cell_group:
-        - target_in_button
-        - target_out_button
-        - target_status
-    - css: col-lg-9 col-xxl-7
+      - section:
+          label: Camera
+          rows:
+          - beam_path
+          - camera
+          - csi_name
+      - section:
+          label: Acquisition
+          rows:
+          - images_to_average
+          - cell_group:
+            - start_button
+            - stop_button
+            - single_button
+      - section:
+          label: Screen Target
+          rows:
+          - cell_group:
+            - target_in_button
+            - target_out_button
+            - target_status
+      - section:
+          label: Background
+          rows:
+          - cell_group:
+            - grab_background_button
+            - make_background_button
+          - background_status
+          - background_mode
+    - css: col-lg-9 col-xl-6
       rows:
       - plot
       - cols:
-        - css: col-lg-3
-          rows:
-          - curve_fit_method
-        - css: col-lg-3
+        - css: col-sm-3
           rows:
           - color_map
-        - css: col-lg-3 text-end pt-4
+        - css: col-sm-3
           rows:
-          - save_to_file
+          - bit_depth
+        - css: col-sm-3
+          rows:
+          - units
+        - css: col-sm-3
+          rows:
+          - resolution
+    - css: col-lg-12 col-xl-3
+      rows:
+      - section:
+          label: Analysis
+          rows:
+          - curve_fit_method
+          - roi
+          - beam_stats
+          - cell_group:
+            - show_marker
+            - set_marker_button
+      - section:
+          label: Save
+          rows:
+          - cell_group:
+            - save_to_file
+            - stream_to_file
+      - status

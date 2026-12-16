@@ -3,6 +3,7 @@
     - cell: cell
     - cell_group: a group of cells arranged in a horizontal row
     - cols: a group of cols
+    - section: a titled group of rows
  -->
 <template>
     <div class="row">
@@ -25,6 +26,13 @@
                      :ctx="ctx"
                  />
             </div>
+            <div v-else-if="r.layout === 'section'">
+                <VSection
+                    :label="r.label"
+                    :rows="r.rows"
+                    :ctx="ctx"
+                />
+            </div>
             <!-- TODO(robnagler) need error -->
         </div>
     </div>
@@ -34,6 +42,7 @@
  import VCell from '@/components/layout/VCell.vue';
  import VCellGroup from '@/components/layout/VCellGroup.vue';
  import VCols from '@/components/layout/VCols.vue';
+ import VSection from '@/components/layout/VSection.vue';
 
  const props = defineProps({
      rows: Object,
