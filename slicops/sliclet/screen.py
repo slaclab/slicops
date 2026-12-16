@@ -5,7 +5,8 @@
 """
 
 from pykern.pkcollections import PKDict
-from pykern.pkdebug import pkdc, pkdexc, pkdlog, pkdp
+from pykern.pkdebug import pkdc, pkdexc, pkdformat, pkdlog, pkdp
+import numpy
 import pykern.pkcompat
 import pykern.pkconfig
 import pykern.util
@@ -16,6 +17,7 @@ import slicops.device_db
 import slicops.plot
 import slicops.sliclet
 import threading
+import time
 
 _DEVICE_TYPE = "PROF"
 
@@ -57,37 +59,59 @@ _BUTTONS_VISIBLE = (
     ("stop_button.ui.visible", True),
 )
 
+# Visible once a device is selected
+_DEVICE_FIELDS = (
+    "background_mode",
+    "background_status",
+    "grab_background_button",
+)
+
+# Visible once there is a plot
+_PLOT_FIELDS = (
+    "beam_stats",
+    "bit_depth",
+    "color_map",
+    "curve_fit_method",
+    "make_background_button",
+    "roi",
+    "save_to_file",
+    "set_marker_button",
+    "show_marker",
+    "stream_to_file",
+    "units",
+)
+
+
+def _ui_attrs(fields, is_on):
+    return tuple((f"{f}.ui.{a}", is_on) for f in fields for a in ("enabled", "visible"))
+
+
 _DEVICE_DISABLE = (
     (
-        ("color_map.ui.enabled", False),
-        ("color_map.ui.visible", False),
-        ("curve_fit_method.ui.enabled", False),
-        ("curve_fit_method.ui.visible", False),
         ("plot.ui.visible", False),
         # Useful to avoid large ctx sends
         ("plot.value", None),
+        ("beam_stats.value", None),
+        ("background_status.value", "none"),
+        ("target_status.value", "unknown"),
         ("csi_name.ui.visible", False),
         ("csi_name.value", None),
-        ("save_to_file.ui.enabled", False),
-        ("save_to_file.ui.visible", False),
     )
+    # resolution is only visible when units is mm (see __resolution_visible)
+    + _ui_attrs(_DEVICE_FIELDS + _PLOT_FIELDS + ("resolution",), False)
     + _BUTTONS_DISABLE
     + _BUTTONS_INVISIBLE
     + _TARGET_DISABLE
     + _TARGET_INVISIBLE
 )
 
-_DEVICE_ENABLE = (("csi_name.ui.visible", True),) + _BUTTONS_VISIBLE
-
-_PLOT_ENABLE = (
-    ("color_map.ui.enabled", True),
-    ("color_map.ui.visible", True),
-    ("curve_fit_method.ui.enabled", True),
-    ("curve_fit_method.ui.visible", True),
-    ("plot.ui.visible", True),
-    ("save_to_file.ui.enabled", True),
-    ("save_to_file.ui.visible", True),
+_DEVICE_ENABLE = (
+    (("csi_name.ui.visible", True),)
+    + _ui_attrs(_DEVICE_FIELDS, True)
+    + _BUTTONS_VISIBLE
 )
+
+_PLOT_ENABLE = (("plot.ui.visible", True),) + _ui_attrs(_PLOT_FIELDS, True)
 
 
 class Screen(slicops.sliclet.Base):
@@ -101,20 +125,93 @@ class Screen(slicops.sliclet.Base):
     def on_change_camera(self, txn, value, **kwargs):
         self.__device_change(txn, txn.field_value("beam_path"), value)
 
+    def on_change_background_mode(self, txn, value, **kwargs):
+        self.__reprocess(txn)
+
     def on_change_beam_path(self, txn, value, **kwargs):
         self.__beam_path_change(txn, value)
 
+    def on_change_bit_depth(self, txn, value, **kwargs):
+        self.__reprocess(txn)
+
     def on_change_curve_fit_method(self, txn, value, **kwargs):
-        # TODO(robnagler) optimize with ImageSet.update_curve_fit_method()
-        self.__new_image_set(txn)
+        self.__reprocess(txn)
 
     def on_change_images_to_average(self, txn, value, **kwargs):
-        # TODO(robnagler) optimize with ImageSet.update_images_to_average()
-        self.__new_image_set(txn)
+        self.__reprocess(txn)
+
+    def on_change_resolution(self, txn, value, **kwargs):
+        self.__reprocess(txn)
+
+    def on_change_roi(self, txn, value, **kwargs):
+        self.__reprocess(txn)
+
+    def on_change_show_marker(self, txn, value, **kwargs):
+        self.__reprocess(txn)
+
+    def on_change_units(self, txn, value, **kwargs):
+        self.__resolution_visible(txn)
+        self.__reprocess(txn)
+
+    def on_click_grab_background_button(self, txn, **kwargs):
+        if not self.__device or self.__background_grab is not None:
+            return
+        g = PKDict(frames=[], ignore_until=0, restore=None)
+        if (o := self.__device.meta.meta_float.get("beam_off_value")) is not None and (
+            self.__device.has_accessor("beam_control")
+        ):
+            # Like profmon_grabBG: remember the beam state, turn it off, and
+            # skip frames already in flight before collecting the background.
+            try:
+                r = self.__device.get("beam_control")
+                self.__device.put("beam_control", o)
+            except slicops.device.DeviceError as e:
+                self.__user_alert(
+                    txn, "background not grabbed: unable to turn beam off error={}", e
+                )
+                return
+            g.pkupdate(
+                restore=r, ignore_until=time.monotonic() + _cfg.background_settle_secs
+            )
+        self.__background_grab = g
+        txn.multi_group_attr_set(
+            ("grab_background_button.ui.enabled", False),
+            (
+                "background_status.value",
+                "grabbing with beam off..." if g.restore is not None else "grabbing...",
+            ),
+        )
+        if not self.__current_value["acquire"]:
+            # Acquire just enough frames, like single_button
+            self.__single_button = True
+            self.__set(txn, "acquire", True, _BUTTONS_DISABLE)
+
+    def on_click_make_background_button(self, txn, **kwargs):
+        if not self.__image_set or (m := self.__image_set.last_mean()) is None:
+            self.__user_alert(txn, "no image to make background from")
+            return
+        self.__background_set(txn, numpy.array(m, dtype=float), "from current image")
 
     def on_click_save_to_file(self, txn, **kwargs):
-        # TODO(pjm) provide UI notice with file info, download link
-        self.__image_set.save_file(self.save_file_path())
+        if not self.__image_set or self.__image_set.last_fit() is None:
+            self.__user_alert(txn, "no image to save")
+            return
+        # TODO(pjm) provide download link
+        self.__user_alert(
+            txn, "saved {}", self.__image_set.save_file(self.save_file_path())
+        )
+
+    def on_click_set_marker_button(self, txn, **kwargs):
+        if (
+            not self.__image_set
+            or (f := self.__image_set.last_fit()) is None
+            or f.centroid is None
+        ):
+            self.__user_alert(txn, "no beam centroid for marker")
+            return
+        self.__marker = f.centroid
+        txn.field_value_set("show_marker", True)
+        self.__reprocess(txn)
 
     def on_click_single_button(self, txn, **kwargs):
         self.__single_button = True
@@ -134,8 +231,12 @@ class Screen(slicops.sliclet.Base):
         self.__set(txn, "target", False, _TARGET_DISABLE, method="move_target")
 
     def handle_init(self, txn):
+        self.__background = None
+        self.__background_grab = None
         self.__device = None
         self.__handler = None
+        self.__image_set = None
+        self.__marker = None
         self.__single_button = False
         txn.multi_group_attr_set(
             ("beam_path.constraints.choices", slicops.device_db.beam_paths())
@@ -156,6 +257,63 @@ class Screen(slicops.sliclet.Base):
         self.__device_setup(
             txn, txn.field_value("beam_path"), txn.field_value("camera")
         )
+
+    def __background_end(self, txn):
+        """End a grab and restore the beam if it was turned off
+
+        Called on completion, cancel, and device destroy (txn is None).
+        """
+        g = self.__background_grab
+        self.__background_grab = None
+        if g is None or g.restore is None:
+            return g
+        try:
+            self.__device.put("beam_control", g.restore)
+        except Exception as e:
+            pkdlog("restore beam_control={} error={} stack={}", g.restore, e, pkdexc())
+            if txn:
+                self.__user_alert(
+                    txn,
+                    "FAILED to turn beam back on (beam_control={}) error={}",
+                    g.restore,
+                    e,
+                )
+        return g
+
+    def __background_frame(self, txn, image):
+        if image is None or not image.size:
+            return False
+        g = self.__background_grab
+        if time.monotonic() < g.ignore_until:
+            # frame may have been taken before the beam was off
+            return False
+        g.frames.append(image)
+        if len(g.frames) < txn.field_value("images_to_average"):
+            return False
+        self.__background_end(txn)
+        n = len(g.frames)
+        if g.restore is None:
+            self.__user_alert(
+                txn, "camera has no beam control; background may include the beam"
+            )
+            h = f"grabbed {n} frame(s), beam not turned off"
+        else:
+            h = f"grabbed {n} frame(s) with beam off"
+        self.__background_set(txn, numpy.mean(g.frames, axis=0), h)
+        return True
+
+    def __background_set(self, txn, background, how):
+        self.__background = background
+        txn.multi_group_attr_set(
+            ("grab_background_button.ui.enabled", True),
+            (
+                "background_status.value",
+                f"{how} at {pykern.pkcompat.utcnow().strftime('%H:%M:%S')}",
+            ),
+        )
+        if txn.field_value("background_mode") == "off":
+            self.__user_alert(txn, "background saved; set Use Background to Subtract")
+        self.__reprocess(txn)
 
     def __beam_path_change(self, txn, value):
         def _choices():
@@ -195,7 +353,10 @@ class Screen(slicops.sliclet.Base):
     def __device_destroy(self, txn=None):
         if not self.__device:
             return
+        self.__background_end(txn)
+        self.__background = None
         self.__image_set = None
+        self.__marker = None
         self.__single_button = False
         self.__handler.destroy()
         self.__handler = None
@@ -254,6 +415,11 @@ class Screen(slicops.sliclet.Base):
             )
             if not acquire:
                 self.__single_button = False
+                if self.__background_end(txn) is not None:
+                    txn.multi_group_attr_set(
+                        ("grab_background_button.ui.enabled", True),
+                        ("background_status.value", "grab cancelled"),
+                    )
 
     def __handle_device_error(self, exc):
         self.put_exception(exc)
@@ -261,25 +427,54 @@ class Screen(slicops.sliclet.Base):
     def __handle_image(self, image):
         with self.lock_for_update() as txn:
             self.__current_value["image"] = image
-            if self.__update_plot(txn) and self.__single_button:
+            if self.__background_grab is not None:
+                done = self.__background_frame(txn, image)
+            else:
+                done = self.__update_plot(txn)
+            if done and self.__single_button:
                 self.__set(txn, "acquire", False, _BUTTONS_DISABLE)
                 txn.multi_group_attr_set(
                     ("single_button.ui.enabled", True),
                     ("start_button.ui.enabled", True),
                 )
 
-    def __new_image_set(self, txn):
-        self.__image_set = slicops.plot.ImageSet(
-            txn.multi_field_value(
+    def __image_set_args(self, txn):
+        return PKDict(
+            background=self.__background,
+            marker=self.__marker if txn.field_value("show_marker") else None,
+            meta=txn.multi_field_value(
                 (
                     "beam_path",
+                    "bit_depth",
                     "camera",
+                    "csi_name",
                     "curve_fit_method",
                     "images_to_average",
-                    "csi_name",
+                    "background_mode",
+                    "resolution",
+                    "roi",
+                    "units",
                 )
             ),
         )
+
+    def __new_image_set(self, txn):
+        self.__image_set = slicops.plot.ImageSet(**self.__image_set_args(txn))
+
+    def __plot_set(self, txn, plot):
+        if not txn.group_attr("plot", "ui", "visible"):
+            txn.multi_group_attr_set(_PLOT_ENABLE)
+            self.__resolution_visible(txn)
+        txn.multi_group_attr_set(
+            ("plot.value", plot),
+            ("beam_stats.value", _beam_stats(plot.stats)),
+        )
+
+    def __reprocess(self, txn):
+        if not self.__image_set:
+            return
+        if (p := self.__image_set.reprocess(**self.__image_set_args(txn))) is not None:
+            self.__plot_set(txn, p)
 
     def __handle_target_status(self, status):
         with self.lock_for_update() as txn:
@@ -304,6 +499,12 @@ class Screen(slicops.sliclet.Base):
                 ),
             )
 
+    def __resolution_visible(self, txn):
+        v = txn.field_value("units") == "mm" and txn.group_attr("plot", "ui", "visible")
+        txn.multi_group_attr_set(
+            ("resolution.ui.enabled", v), ("resolution.ui.visible", v)
+        )
+
     def __set(self, txn, accessor, value, txn_set, method=None):
         if not self.__device or not self.__handler:
             # buttons already disabled
@@ -316,6 +517,10 @@ class Screen(slicops.sliclet.Base):
         try:
             if method is None:
                 self.__device.put(accessor, value)
+                # Record the request: an image monitor may fire before the
+                # acquire monitor, and a stale value here would cause the
+                # single/grab stop to be skipped as "unchanged".
+                self.__current_value[accessor] = value
             else:
                 m = getattr(self.__device, method)
                 m(value)
@@ -332,13 +537,18 @@ class Screen(slicops.sliclet.Base):
             return False
         if (p := self.__image_set.add_frame(i, pykern.pkcompat.utcnow())) is None:
             return False
-        if not txn.group_attr("plot", "ui", "visible"):
-            txn.multi_group_attr_set(_PLOT_ENABLE)
-        txn.field_value_set("plot", p)
+        self.__plot_set(txn, p)
+        if txn.field_value("stream_to_file"):
+            self.__user_alert(
+                txn, "streamed {}", self.__image_set.save_file(self.save_file_path())
+            )
         return True
 
     def __user_alert(self, txn, fmt, *args):
-        pkdlog("TODO: USER ALERT: " + fmt, *args)
+        # TODO(pjm) a real notification widget; status shows the last message
+        m = pkdformat(fmt, *args)
+        pkdlog("user alert: {}", m)
+        txn.multi_group_attr_set(("status.value", m), ("status.ui.visible", True))
 
 
 CLASS = Screen
@@ -374,10 +584,39 @@ class _Handler(slicops.device.screen.EventHandler):
         h(value)
 
 
+def _beam_stats(stats):
+    # Fixed decimals so values keep their width (and decimal points
+    # line up) as the beam moves from frame to frame.
+    def _fmt(value, spec):
+        if value is None:
+            return "n/a"
+        rv = f"{value:{spec}}"
+        # avoid "-0.000"
+        return rv[1:] if rv.startswith("-") and float(rv) == 0 else rv
+
+    u = stats.units
+    # um resolution in mm
+    c = ".3f" if u == "mm" else ".1f"
+    return PKDict(
+        columns=["", "X", "Y"],
+        rows=[
+            [f"Centroid ({u})", _fmt(stats.x_mean, c), _fmt(stats.y_mean, c)],
+            [f"Sigma ({u})", _fmt(stats.x_sig, c), _fmt(stats.y_sig, c)],
+            ["Correlation", _fmt(stats.xy_corr, ".3f")],
+            ["Intensity sum", _fmt(stats.sum, ".3e")],
+        ],
+    )
+
+
 def _init():
     global _cfg
 
     _cfg = pykern.pkconfig.init(
+        background_settle_secs=(
+            1.0,
+            float,
+            "after turning the beam off, ignore frames for this long",
+        ),
         dev=PKDict(
             beam_path=("DEV_BEAM_PATH", str, "dev beam path name"),
             camera=("DEV_CAMERA", str, "dev camera name"),

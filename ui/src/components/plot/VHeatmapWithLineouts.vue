@@ -23,7 +23,7 @@
                         top: canvasHeight / 2 + 'px',
                         width: canvasHeight + 'px',
                         }">
-                <div class="slicops-y-axis-label text-center">{{ yLabel }}</div>
+                <div class="slicops-y-axis-label text-center">{{ axisLabel('y') }}</div>
             </div>
         </div>
         <svg
@@ -65,6 +65,22 @@
                 <g :transform="SVG.translate(0, canvasHeight + lineoutPad)">
                     <g class="slicops-xy-axis"></g>
                 </g>
+                <defs>
+                    <clipPath :id="SVG.clipPathId(canvasWidth, canvasHeight)">
+                        <rect :width="canvasWidth" :height="canvasHeight"></rect>
+                    </clipPath>
+                </defs>
+                <g
+                    class="slicops-marker"
+                    :['clip-path']="SVG.clipPathURL(canvasWidth, canvasHeight)"
+                    :visibility="marker ? 'visible' : 'hidden'"
+                >
+                    <!-- dark outline under a light line so it shows on any color -->
+                    <line class="slicops-marker-x slicops-marker-outline"></line>
+                    <line class="slicops-marker-y slicops-marker-outline"></line>
+                    <line class="slicops-marker-x"></line>
+                    <line class="slicops-marker-y"></line>
+                </g>
                 <rect class="slicops-mouse-rect-xy slicops-mouse-zoom" :width="canvasWidth"
                       :height="canvasHeight"></rect>
                 <rect class="slicops-mouse-rect-y slicops-mouse-zoom" :x="canvasWidth" :width="lineoutSize"
@@ -79,7 +95,7 @@
                     width: canvasWidth + 'px',
                     marginLeft: margin.left + 'px',
                     }">
-            {{ xLabel }}
+            {{ axisLabel('x') }}
         </div>
     </figure>
 </template>
@@ -111,15 +127,17 @@
  const xScale = d3.scaleLinear();
  let xZoomScale = xScale;
  const xyScale = d3.scaleLinear();
- const xLabel = "x [mm]";
  let xZoom = null;
 
  const yScale = d3.scaleLinear();
  let yZoomScale = yScale;
  const yxScale = d3.scaleLinear();
- const yLabel = "y [mm]";
  let yZoom = null;
  const zoomOffsets = ref([]);
+ const units = ref('pixel');
+ const marker = ref(null);
+ // half the length of the marker crosshair in screen pixels
+ const markerSize = 15;
 
  let xyZoom = null;
  let prevXYZoom = d3.zoomIdentity;
@@ -135,12 +153,16 @@
  const lineoutPad = 12;
  const lineoutSize = ref(0);
 
- const axisDomain = (axis) => {
-     //TODO(pjm): from input
-     if (axis === 'x') {
-         return [-4, 4];
+ const axisLabel = (axis) => `${axis} [${units.value}]`;
+
+ // [bottom/left, top/right] from the server, defaults to pixel indexes
+ const axisDomain = (d, axis) => {
+     if (d[axis].domain) {
+         return d[axis].domain;
      }
-     return [0, 4];
+     return axis === 'x'
+          ? [0, d.raw_pixels[0].length]
+          : [d.raw_pixels.length, 0];
  };
 
  const center = (event, target) => {
@@ -223,8 +245,11 @@
      lineoutSize.value = Math.floor((w - (margin.left + margin.right)) / 4);
      canvasWidth.value = w - (margin.left + lineoutSize.value + margin.right);
      canvasHeight.value = Math.floor(canvasWidth.value * (d.raw_pixels.length / d.raw_pixels[0].length));
-     xScale.range([0, canvasWidth.value]);
-     xZoomScale.range([0, canvasWidth.value]);
+     units.value = d.units || 'pixel';
+     marker.value = d.marker || null;
+     // domains may change (calibration, ROI) so rescale from the current zoom
+     xScale.domain(axisDomain(d, 'x')).range([0, canvasWidth.value]);
+     yScale.domain(axisDomain(d, 'y')).range([canvasHeight.value, 0]);
 
      if (
          (prevSize[0] && prevSize[0] != canvasWidth.value)
@@ -237,11 +262,12 @@
          t.y *= canvasHeight.value / prevSize[1];
      }
 
+     xZoomScale = d3.zoomTransform(select('.slicops-mouse-rect-x').node()).rescaleX(xScale);
+     yZoomScale = d3.zoomTransform(select('.slicops-mouse-rect-y').node()).rescaleY(yScale);
+
      //TODO(pjm): could keep axis as instance variable
      select('.slicops-x-axis').call(d3.axisBottom(xZoomScale).ticks(5));
      select('.slicops-x-axis-grid').call(d3.axisBottom(xZoomScale).ticks(5).tickSize(-(canvasHeight.value + lineoutSize.value)));
-     yScale.range([canvasHeight.value, 0]);
-     yZoomScale.range([canvasHeight.value, 0]);
      select('.slicops-y-axis').call(d3.axisRight(yZoomScale).ticks(5));
      select('.slicops-y-axis-grid').call(d3.axisRight(yZoomScale).ticks(5).tickSize(-(canvasWidth.value + lineoutSize.value)));
 
@@ -271,7 +297,7 @@
      select('.slicops-xy-axis').call(d3.axisLeft(xyScale).ticks(5).tickFormat(d3.format('.1e')));
 
 
-     const xd = axisDomain('x');
+     const xd = axisDomain(d, 'x');
      // offset by half pixel width
      const xoff = (xd[1] - xd[0]) / d.raw_pixels[0].length / 2;
      const xdata = xLineout.map((v, idx) => {
@@ -293,7 +319,7 @@
      select('.slicops-x-overlay path.slicops-x-fit-path').datum(xdata2).attr('d', xline);
 
      //TODO(pjm): consolidate with x above
-     const yd = axisDomain('y');
+     const yd = axisDomain(d, 'y');
      const yoff = (yd[1] - yd[0]) / d.raw_pixels.length / 2;
      const ydata = yLineout.map((v, idx) => {
          return [
@@ -312,6 +338,17 @@
                      .y((d) => yZoomScale(d[0] + yoff));
      select('.slicops-y-overlay path.slicops-y-path').datum(ydata).attr('d', yline);
      select('.slicops-y-overlay path.slicops-y-fit-path').datum(ydata2).attr('d', yline);
+
+     if (marker.value) {
+         const mx = xZoomScale(marker.value.x);
+         const my = yZoomScale(marker.value.y);
+         d3.select('figure').selectAll('.slicops-marker-x')
+             .attr('x1', mx - markerSize).attr('x2', mx + markerSize)
+             .attr('y1', my).attr('y2', my);
+         d3.select('figure').selectAll('.slicops-marker-y')
+             .attr('x1', mx).attr('x2', mx)
+             .attr('y1', my - markerSize).attr('y2', my + markerSize);
+     }
 
      const xZoomDomain = xZoomScale.domain();
      const xDomain = xScale.domain();
@@ -343,9 +380,6 @@
      xyZoom = d3.zoom().on('zoom', (event) => { handleZoom(event) });
      select('.slicops-mouse-rect-xy').call(xyZoom);
 
-     xScale.domain(axisDomain('x'));
-     yScale.domain(axisDomain('y'));
-
      refresh();
  });
 
@@ -367,6 +401,14 @@
      fill: none;
      stroke: #1f77b4;
      stroke-width: 2;
+ }
+ .slicops-marker line {
+     stroke: white;
+     stroke-width: 2;
+ }
+ .slicops-marker line.slicops-marker-outline {
+     stroke: black;
+     stroke-width: 5;
  }
  .slicops-x-fit-path, .slicops-y-fit-path {
      fill: none;

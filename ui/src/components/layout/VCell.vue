@@ -44,6 +44,12 @@
                 :plot="ctx[field].value"
             />
         </div>
+        <div v-else-if="ctx[field].ui.widget == 'table'">
+            <VTable
+                :field="field"
+                :ctx="ctx"
+            />
+        </div>
         <div v-else-if="ctx[field].ui.widget == 'heatmap'">
             <VHeatmap
                 :colorMap="ctx['color_map'].value"
@@ -62,6 +68,7 @@
  import VHeatmapWithLineouts from '@/components/plot/VHeatmapWithLineouts.vue';
  import VSelect from '@/components/widget/VSelect.vue';
  import VStatic from '@/components/widget/VStatic.vue';
+ import VTable from '@/components/widget/VTable.vue';
  import VText from '@/components/widget/VText.vue';
  import VToggle from '@/components/widget/VToggle.vue';
 
